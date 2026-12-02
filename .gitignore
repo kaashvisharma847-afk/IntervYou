@@ -1,0 +1,29 @@
+# Python / Virtual Environments
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+firebase-service-account.json
+*-firebase-adminsdk-*.json
+
+# Databases & Uploads
+*.db
+*.sqlite
+*.sqlite3
+backend/uploads/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+dist/
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
