@@ -88,9 +88,11 @@ export const AuthProvider = ({ children }) => {
 
   const ensureConfigured = () => {
     if (!isFirebaseConfigured || !auth) {
+      const msg = import.meta.env.PROD
+        ? "Firebase is not configured. Add VITE_FIREBASE_* environment variables in Render and trigger a new build."
+        : "Firebase is not configured. Add VITE_FIREBASE_* keys to frontend/.env and restart the dev server.";
       throw {
-        friendlyMessage:
-          "Firebase is not configured. Add VITE_FIREBASE_* keys to frontend/.env and restart the dev server.",
+        friendlyMessage: msg,
       };
     }
   };
