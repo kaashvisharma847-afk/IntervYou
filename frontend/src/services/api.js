@@ -16,7 +16,7 @@ const normalizedBaseUrl = rawBaseUrl
 
 const api = axios.create({
   baseURL: `${normalizedBaseUrl}/api`,
-  timeout: 20000,
+  timeout: 90000,
 });
 
 api.interceptors.request.use(async (config) => {
@@ -86,6 +86,11 @@ api.interceptors.response.use(
             break;
           case 500:
             message = "Server error. Please try again later.";
+            break;
+          case 502:
+          case 503:
+          case 504:
+            message = "AI service unavailable or timed out. Check your AI key in Settings.";
             break;
           default:
             break;

@@ -1,10 +1,42 @@
+import base64
+import hashlib
 from datetime import datetime, timedelta
 from typing import Optional
+from cryptography.fernet import Fernet, InvalidToken
 from jose import jwt, JWTError
 from passlib.context import CryptContext
 from app.config import settings
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+
+def _get_fernet() -> Fernet:
+    key_bytes = hashlib.sha256(settings.SECRET_KEY.encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(key_bytes))
+
+
+def encrypt_secret(plaintext: Optional[str]) -> Optional[str]:
+    if not plaintext:
+        return None
+    return _get_fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_secret(ciphertext: Optional[str]) -> Optional[str]:
+    if not ciphertext:
+        return None
+    try:
+        return _get_fernet().decrypt(ciphertext.encode("utf-8")).decode("utf-8")
+    except InvalidToken:
+        return None
+
+
+def mask_api_key(api_key: Optional[str]) -> Optional[str]:
+    if not api_key:
+        return None
+    cleaned = api_key.strip()
+    if len(cleaned) <= 8:
+        return "•" * len(cleaned)
+    return f"{cleaned[:4]}••••{cleaned[-4:]}"
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     try:

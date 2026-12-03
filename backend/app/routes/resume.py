@@ -44,10 +44,32 @@ def upload_resume(
         f.write(contents)
 
     extracted_text = extract_text_from_pdf(file_path)
-    if not extracted_text:
-        extracted_text = f"Uploaded PDF: {filename} (no selectable text extracted)."
+    cfg = ai_service.resolve_ai_config(current_user)
+    try:
+        analysis = ai_service.analyze_resume(
+            extracted_text,
+            target_role=current_user.target_role,
+            experience_level=current_user.experience_level,
+            pdf_bytes=contents,
+            ai_config=cfg,
+        )
+    except Exception:
+        if os.path.exists(file_path):
+            try:
+                os.remove(file_path)
+            except OSError:
+                pass
+        raise
 
-    analysis = ai_service.analyze_resume(extracted_text)
+    if not extracted_text:
+        extracted_text = (
+            f"Resume summary for {filename}: "
+            + (analysis.get("experience_summary") or "")
+            + "\nSkills: "
+            + ", ".join(analysis.get("skills", []))
+            + "\nProjects: "
+            + "; ".join(analysis.get("projects", []))
+        ).strip()
 
     resume = models.Resume(
         user_id=current_user.id,

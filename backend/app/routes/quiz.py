@@ -1,9 +1,11 @@
 from typing import List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app import models, schemas
 from app.dependencies import get_db, get_current_user
+from app.services import ai_service
 
 router = APIRouter()
 
@@ -260,7 +262,74 @@ def list_quizzes(
     current_user: models.User = Depends(get_current_user),
 ):
     seed_quizzes(db)
-    return db.query(models.Quiz).order_by(models.Quiz.id.asc()).all()
+    return (
+        db.query(models.Quiz)
+        .filter(or_(models.Quiz.user_id.is_(None), models.Quiz.user_id == current_user.id))
+        .order_by(models.Quiz.is_ai_generated.desc(), models.Quiz.id.asc())
+        .all()
+    )
+
+
+@router.post("/quiz/generate", response_model=schemas.quiz.QuizDetail)
+def generate_ai_quiz(
+    payload: schemas.quiz.QuizGenerateRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    topic = payload.topic.strip()
+    if not topic:
+        raise HTTPException(status_code=400, detail="Please enter a quiz topic.")
+
+    resume_text = None
+    if payload.use_resume_context:
+        latest_resume = (
+            db.query(models.Resume)
+            .filter(models.Resume.user_id == current_user.id)
+            .order_by(models.Resume.created_at.desc())
+            .first()
+        )
+        if latest_resume:
+            resume_text = latest_resume.extracted_text
+
+    cfg = ai_service.resolve_ai_config(current_user)
+    generated = ai_service.generate_quiz(
+        topic=topic,
+        category=payload.category or "AI Custom",
+        difficulty=payload.difficulty or "Mixed",
+        question_count=payload.question_count or 5,
+        job_role=current_user.target_role,
+        resume_text=resume_text,
+        ai_config=cfg,
+    )
+
+    quiz = models.Quiz(
+        user_id=current_user.id,
+        title=generated["title"],
+        category=generated["category"],
+        description=generated["description"],
+        difficulty=generated.get("difficulty", "Mixed"),
+        is_ai_generated=True,
+        time_limit_seconds=generated["time_limit_seconds"],
+        total_questions=len(generated["questions"]),
+    )
+    db.add(quiz)
+    db.flush()
+
+    for item in generated["questions"]:
+        db.add(
+            models.QuizQuestion(
+                quiz_id=quiz.id,
+                question=item["question"],
+                options=item["options"],
+                correct_answer=item["correct_answer"],
+                explanation=item["explanation"],
+                difficulty=item["difficulty"],
+            )
+        )
+
+    db.commit()
+    db.refresh(quiz)
+    return quiz
 
 
 @router.get("/quiz/attempts", response_model=List[schemas.quiz.QuizAttemptResponse])
@@ -304,12 +373,33 @@ def get_quiz(
     quiz = (
         db.query(models.Quiz)
         .options(joinedload(models.Quiz.questions))
-        .filter(models.Quiz.id == quiz_id)
+        .filter(
+            models.Quiz.id == quiz_id,
+            or_(models.Quiz.user_id.is_(None), models.Quiz.user_id == current_user.id),
+        )
         .first()
     )
     if not quiz:
         raise HTTPException(status_code=404, detail="Quiz not found")
     return quiz
+
+
+@router.delete("/quiz/{quiz_id}")
+def delete_quiz(
+    quiz_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    quiz = (
+        db.query(models.Quiz)
+        .filter(models.Quiz.id == quiz_id, models.Quiz.user_id == current_user.id)
+        .first()
+    )
+    if not quiz:
+        raise HTTPException(status_code=404, detail="Custom quiz not found")
+    db.delete(quiz)
+    db.commit()
+    return {"message": "Quiz deleted"}
 
 
 @router.post("/quiz/{quiz_id}/submit")
@@ -322,7 +412,10 @@ def submit_quiz(
     quiz = (
         db.query(models.Quiz)
         .options(joinedload(models.Quiz.questions))
-        .filter(models.Quiz.id == quiz_id)
+        .filter(
+            models.Quiz.id == quiz_id,
+            or_(models.Quiz.user_id.is_(None), models.Quiz.user_id == current_user.id),
+        )
         .first()
     )
     if not quiz:

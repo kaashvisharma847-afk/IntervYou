@@ -20,6 +20,8 @@ class QuizListItem(BaseModel):
     title: str
     category: str
     description: str
+    difficulty: Optional[str] = "Mixed"
+    is_ai_generated: Optional[bool] = False
     time_limit_seconds: int
     total_questions: int
 
@@ -28,6 +30,13 @@ class QuizListItem(BaseModel):
 
 class QuizDetail(QuizListItem):
     questions: List[QuizQuestionResponse]
+
+class QuizGenerateRequest(BaseModel):
+    topic: str
+    category: Optional[str] = "Custom"
+    difficulty: Optional[str] = "Mixed"
+    question_count: Optional[int] = 5
+    use_resume_context: Optional[bool] = False
 
 class QuizSubmit(BaseModel):
     answers: Dict[int, int]  # question_id -> chosen option index

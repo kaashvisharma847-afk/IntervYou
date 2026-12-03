@@ -65,16 +65,32 @@ def start_interview(
     current_user: models.User = Depends(get_current_user),
 ):
     resume_text = None
-    if payload.resume_id:
+    selected_resume_id = payload.resume_id
+    if selected_resume_id:
         resume = (
             db.query(models.Resume)
-            .filter(models.Resume.id == payload.resume_id, models.Resume.user_id == current_user.id)
+            .filter(models.Resume.id == selected_resume_id, models.Resume.user_id == current_user.id)
             .first()
         )
         if not resume:
             raise HTTPException(status_code=404, detail="Selected resume not found")
         resume_text = resume.extracted_text
+    elif payload.interview_type == "resume_based":
+        latest_resume = (
+            db.query(models.Resume)
+            .filter(models.Resume.user_id == current_user.id)
+            .order_by(models.Resume.created_at.desc())
+            .first()
+        )
+        if not latest_resume:
+            raise HTTPException(
+                status_code=400,
+                detail="Please upload a resume in Resume Analyzer before starting a resume-based interview.",
+            )
+        selected_resume_id = latest_resume.id
+        resume_text = latest_resume.extracted_text
 
+    cfg = ai_service.resolve_ai_config(current_user)
     q_count = max(1, min(payload.question_count or 5, 10))
     generated_questions = ai_service.generate_interview_questions(
         interview_type=payload.interview_type,
@@ -82,11 +98,12 @@ def start_interview(
         experience_level=payload.experience_level,
         question_count=q_count,
         resume_text=resume_text,
+        ai_config=cfg,
     )
 
     interview = models.Interview(
         user_id=current_user.id,
-        resume_id=payload.resume_id,
+        resume_id=selected_resume_id,
         interview_type=payload.interview_type,
         job_role=payload.job_role,
         experience_level=payload.experience_level,
@@ -197,12 +214,17 @@ def submit_answer(
     db.add(answer)
     db.flush()
 
+    cfg = ai_service.resolve_ai_config(current_user)
     eval_data = ai_service.evaluate_answer(
         question=question.question,
         expected_concepts=question.expected_concepts or [],
         user_answer=payload.user_answer,
         answer_type=payload.answer_type or "typed",
         audio_duration_seconds=payload.audio_duration_seconds or 0.0,
+        job_role=interview.job_role,
+        experience_level=interview.experience_level,
+        interview_type=interview.interview_type,
+        ai_config=cfg,
     )
     evaluation = models.Evaluation(
         answer_id=answer.id,
@@ -251,15 +273,18 @@ def complete_interview(
 
     q_map = {q.id: q.question for q in interview.questions}
     q_and_e = [
-        {"question": q_map.get(ans.question_id, ""), "eval": ans.evaluation}
+        {"question": q_map.get(ans.question_id, ""), "user_answer": ans.user_answer, "eval": ans.evaluation}
         for ans in interview.answers
         if ans.evaluation is not None
     ]
 
+    cfg = ai_service.resolve_ai_config(current_user)
     report = ai_service.generate_final_report(
         job_role=interview.job_role,
         interview_type=interview.interview_type,
         questions_and_evals=q_and_e,
+        experience_level=interview.experience_level,
+        ai_config=cfg,
     )
 
     interview.status = "completed"

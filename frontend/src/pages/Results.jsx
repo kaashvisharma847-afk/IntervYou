@@ -140,6 +140,23 @@ export default function ResultsPage() {
         </div>
       </div>
 
+      {/* Recommended Topics */}
+      {report.recommended_topics?.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
+          <h2 className="font-semibold text-sm mb-3">Recommended Study Topics</h2>
+          <div className="flex flex-wrap gap-2">
+            {report.recommended_topics.map((topic, i) => (
+              <span
+                key={i}
+                className="px-3 py-1 rounded-xl text-xs font-medium bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+              >
+                {topic}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Question-by-Question Review */}
       <div className="space-y-4">
         <h2 className="text-lg font-bold">Question-by-Question Breakdown</h2>
@@ -172,9 +189,19 @@ export default function ResultsPage() {
                     {ans.user_answer}
                   </div>
                   {ev && (
-                    <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                    <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
                       <p><strong>AI Tip:</strong> {ev.improvement_tip}</p>
                       <p><strong>Ideal Answer:</strong> {ev.ideal_answer}</p>
+                      {ev.missing_points?.length > 0 && (
+                        <p>
+                          <strong>Missing Points:</strong> {ev.missing_points.join(", ")}
+                        </p>
+                      )}
+                      {ev.filler_words?.length > 0 && (
+                        <p className="text-amber-600 dark:text-amber-400">
+                          <strong>Filler Words Detected:</strong> {ev.filler_words.join(", ")}
+                        </p>
+                      )}
                     </div>
                   )}
                 </>

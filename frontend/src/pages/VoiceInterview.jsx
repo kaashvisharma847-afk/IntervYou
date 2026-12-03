@@ -11,10 +11,13 @@ import {
   ChevronRight,
   CheckCircle2,
   RotateCcw,
+  Radio,
+  Sparkles,
 } from "lucide-react";
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import LoadingSpinner from "../components/LoadingSpinner";
+import { AIReadinessBanner } from "../context/AIStatusContext";
 
 export default function VoiceInterviewPage() {
   const { user } = useAuth();
@@ -27,7 +30,10 @@ export default function VoiceInterviewPage() {
   const [transcript, setTranscript] = useState("");
   const [interimText, setInterimText] = useState("");
   const [recording, setRecording] = useState(false);
+  const [audioRecording, setAudioRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [totalElapsed, setTotalElapsed] = useState(0);
   const [speechMetrics, setSpeechMetrics] = useState(null);
   const [evaluation, setEvaluation] = useState(null);
   const [ttsEnabled, setTtsEnabled] = useState(true);
@@ -36,6 +42,8 @@ export default function VoiceInterviewPage() {
   const [error, setError] = useState("");
 
   const recognitionRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
   const wantRecordingRef = useRef(false);
   const baseTextRef = useRef("");
 
@@ -51,10 +59,16 @@ export default function VoiceInterviewPage() {
   }, [initialId]);
 
   useEffect(() => {
-    if (!recording) return;
+    if (!interview) return;
+    const t = setInterval(() => setTotalElapsed((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [interview?.id]);
+
+  useEffect(() => {
+    if (!recording && !audioRecording) return;
     const t = setInterval(() => setRecordSeconds((s) => s + 1), 1000);
     return () => clearInterval(t);
-  }, [recording]);
+  }, [recording, audioRecording]);
 
   const currentQuestion = interview?.questions?.[currentIdx];
 
@@ -105,6 +119,19 @@ export default function VoiceInterviewPage() {
     }
   };
 
+  const analyzeTranscriptSpeech = async (text, seconds) => {
+    if (!text.trim()) return;
+    try {
+      const res = await api.post("/speech/analyze", {
+        transcript: text.trim(),
+        duration_seconds: Math.max(seconds, 5),
+      });
+      setSpeechMetrics(res.data);
+    } catch (err) {
+      setError(err.friendlyMessage || "Speech analysis unavailable");
+    }
+  };
+
   const stopRecognition = () => {
     wantRecordingRef.current = false;
     try {
@@ -123,19 +150,13 @@ export default function VoiceInterviewPage() {
       const combined = (transcript + " " + interimText).trim();
       setTranscript(combined);
       if (combined) {
-        api
-          .post("/speech/analyze", {
-            transcript: combined,
-            duration_seconds: Math.max(recordSeconds, 5),
-          })
-          .then((res) => setSpeechMetrics(res.data))
-          .catch(() => {});
+        analyzeTranscriptSpeech(combined, recordSeconds);
       }
       return;
     }
 
     if (!SpeechRec) {
-      setError("Live microphone transcription requires Chrome or Edge. You can still type your response below.");
+      toggleAudioUploadRecording();
       return;
     }
 
@@ -200,7 +221,60 @@ export default function VoiceInterviewPage() {
       startRec();
       setRecording(true);
     } catch {
-      setError("Could not start microphone. Please check browser permissions.");
+      setError("Could not start microphone. Try AI Audio Recording or type manually.");
+    }
+  };
+
+  const toggleAudioUploadRecording = async () => {
+    if (audioRecording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setAudioRecording(false);
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Microphone recording is not supported in this browser. Please type your response.");
+      return;
+    }
+
+    setError("");
+    setRecordSeconds(0);
+    setSpeechMetrics(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        if (blob.size === 0) return;
+        setTranscribing(true);
+        try {
+          const formData = new FormData();
+          formData.append("file", blob, "voice-answer.webm");
+          const res = await api.post("/speech/transcribe", formData, {
+            headers: { "Content-Type": "multipart/form-data" },
+          });
+          const text = (res.data.transcript || "").trim();
+          const combined = [transcript.trim(), text].filter(Boolean).join(" ");
+          setTranscript(combined);
+          if (combined) {
+            await analyzeTranscriptSpeech(combined, recordSeconds);
+          }
+        } catch (err) {
+          setError(err.friendlyMessage || "AI audio transcription failed");
+        } finally {
+          setTranscribing(false);
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setAudioRecording(true);
+    } catch {
+      setError("Microphone permission denied. Allow microphone access or type your answer.");
     }
   };
 
@@ -209,6 +283,7 @@ export default function VoiceInterviewPage() {
     if (!finalAnswer || !currentQuestion) return null;
     if (recording) stopRecognition();
 
+    setError("");
     setSubmitting(true);
     try {
       const res = await api.post(`/interview/${interview.id}/answer`, {
@@ -241,7 +316,8 @@ export default function VoiceInterviewPage() {
       (a) => a.question_id === currentQuestion?.id && a.user_answer === hasUnsaved
     );
     if (hasUnsaved && !alreadySaved) {
-      await submitCurrentAnswer();
+      const saved = await submitCurrentAnswer();
+      if (!saved) return;
     }
     if (currentIdx < (interview.questions?.length || 0) - 1) {
       setCurrentIdx((i) => i + 1);
@@ -255,11 +331,12 @@ export default function VoiceInterviewPage() {
       (a) => a.question_id === currentQuestion?.id && a.user_answer === hasUnsaved
     );
     if (hasUnsaved && !alreadySaved) {
-      await submitCurrentAnswer();
+      const saved = await submitCurrentAnswer();
+      if (!saved) return;
     }
     setLoading(true);
     try {
-      await api.post(`/interview/${interview.id}/complete`);
+      await api.post(`/interview/${interview.id}/complete?duration_seconds=${totalElapsed}`);
       navigate(`/results/${interview.id}`);
     } catch (err) {
       setError(err.friendlyMessage || "Failed to finalize");
@@ -277,21 +354,24 @@ export default function VoiceInterviewPage() {
 
   if (!interview) {
     return (
-      <div className="max-w-2xl mx-auto bg-white dark:bg-slate-900 rounded-2xl p-8 border border-slate-200 dark:border-slate-800 text-center space-y-5 shadow-sm">
-        <div className="w-16 h-16 rounded-2xl bg-brand-50 dark:bg-brand-950 text-brand-600 dark:text-brand-400 flex items-center justify-center mx-auto">
-          <Mic className="w-8 h-8" />
+      <div className="max-w-2xl mx-auto space-y-6">
+        <AIReadinessBanner />
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-8 border border-slate-200 dark:border-slate-800 text-center space-y-5 shadow-sm">
+          <div className="w-16 h-16 rounded-2xl bg-brand-50 dark:bg-brand-950 text-brand-600 dark:text-brand-400 flex items-center justify-center mx-auto">
+            <Mic className="w-8 h-8" />
+          </div>
+          <h1 className="text-2xl font-bold">AI Voice Interview Simulator</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Practice speaking your answers out loud. Questions are read aloud, transcribed via live browser dictation or AI audio transcription, and analyzed for pacing (WPM), filler words, tone, and technical depth.
+          </p>
+          {error && <p className="text-sm text-red-500">{error}</p>}
+          <button
+            onClick={startNewVoiceSession}
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm shadow-md"
+          >
+            <Play className="w-4 h-4" /> Start Voice Interview
+          </button>
         </div>
-        <h1 className="text-2xl font-bold">AI Voice Interview Simulator</h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          Practice speaking your answers out loud. Questions are read aloud, your speech is transcribed in real time, and we analyze your pacing (WPM), filler words, and technical depth.
-        </p>
-        {error && <p className="text-sm text-red-500">{error}</p>}
-        <button
-          onClick={startNewVoiceSession}
-          className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm shadow-md"
-        >
-          <Play className="w-4 h-4" /> Start Voice Interview
-        </button>
       </div>
     );
   }
@@ -302,6 +382,8 @@ export default function VoiceInterviewPage() {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
+      <AIReadinessBanner />
+
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
         <div>
           <span className="text-xs font-semibold uppercase text-brand-600">
@@ -329,7 +411,7 @@ export default function VoiceInterviewPage() {
             disabled={submitting || loading}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
           >
-            <Flag className="w-4 h-4" /> Finish & Report
+            <Flag className="w-4 h-4" /> Finish &amp; Report
           </button>
         </div>
       </div>
@@ -379,37 +461,51 @@ export default function VoiceInterviewPage() {
 
           <h2 className="text-xl font-semibold">{currentQuestion.question}</h2>
 
-          {/* Mic Control */}
-          <div className="flex flex-col items-center py-6 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700">
-            <button
-              onClick={toggleRecording}
-              className={`w-16 h-16 rounded-full flex items-center justify-center text-white shadow-lg transition-all ${
-                recording ? "bg-red-600 animate-pulse scale-105" : "bg-brand-600 hover:bg-brand-700"
-              }`}
-            >
-              {recording ? <MicOff className="w-7 h-7" /> : <Mic className="w-7 h-7" />}
-            </button>
-            <p className="text-sm font-medium mt-3">
+          {/* Mic Controls */}
+          <div className="flex flex-col items-center py-6 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 space-y-3">
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={toggleRecording}
+                disabled={audioRecording || transcribing}
+                className={`w-16 h-16 rounded-full flex items-center justify-center text-white shadow-lg transition-all disabled:opacity-50 ${
+                  recording ? "bg-red-600 animate-pulse scale-105" : "bg-brand-600 hover:bg-brand-700"
+                }`}
+                title="Live browser speech dictation"
+              >
+                {recording ? <MicOff className="w-7 h-7" /> : <Mic className="w-7 h-7" />}
+              </button>
+              <button
+                type="button"
+                onClick={toggleAudioUploadRecording}
+                disabled={recording || transcribing}
+                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold border transition-all disabled:opacity-50 ${
+                  audioRecording
+                    ? "bg-red-600 text-white border-red-600 animate-pulse"
+                    : "bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+                title="Record audio and transcribe via AI (works in all browsers)"
+              >
+                <Radio className="w-4 h-4" />
+                {transcribing
+                  ? "Transcribing via AI..."
+                  : audioRecording
+                  ? `Stop AI Audio (${recordSeconds}s)`
+                  : "Record for AI Transcription"}
+              </button>
+            </div>
+            <p className="text-sm font-medium">
               {recording
-                ? `Listening... ${recordSeconds}s · ${liveWordCount} words (Click to stop)`
-                : "Click microphone to speak your answer"}
+                ? `Listening... ${recordSeconds}s · ${liveWordCount} words (Click mic to stop)`
+                : audioRecording
+                ? `Recording audio... ${recordSeconds}s (Click Stop to transcribe via AI)`
+                : "Click mic for live dictation, or Record for AI Transcription"}
             </p>
-            {recording && (
-              <div className="flex items-center gap-1 mt-3 h-5">
-                {[...Array(7)].map((_, i) => (
-                  <span
-                    key={i}
-                    className="w-1 bg-brand-500 rounded-full animate-wave"
-                    style={{ height: "100%", animationDelay: `${i * 0.12}s` }}
-                  />
-                ))}
-              </div>
-            )}
           </div>
 
           <div>
             <div className="flex justify-between text-xs text-slate-500 mb-1.5">
-              <span>Live Transcript (editable)</span>
+              <span>Transcript (editable)</span>
               <span>{liveWordCount} words</span>
             </div>
             <textarea
@@ -425,59 +521,95 @@ export default function VoiceInterviewPage() {
             />
           </div>
 
-          <div className="flex flex-wrap justify-end gap-3">
+          <div className="flex flex-wrap justify-between items-center gap-3">
             <button
-              onClick={submitCurrentAnswer}
-              disabled={!displayedTranscript.trim() || submitting}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm font-semibold"
+              type="button"
+              onClick={() => analyzeTranscriptSpeech(displayedTranscript, recordSeconds || 30)}
+              disabled={!displayedTranscript.trim()}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
             >
-              <Send className="w-4 h-4" /> {submitting ? "Evaluating..." : "Submit & Evaluate"}
+              Analyze Speech Delivery
             </button>
-            {currentIdx < questions.length - 1 ? (
+            <div className="flex flex-wrap gap-3">
               <button
-                onClick={handleNext}
-                disabled={submitting}
-                className="inline-flex items-center gap-1 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-sm font-semibold"
+                onClick={submitCurrentAnswer}
+                disabled={!displayedTranscript.trim() || submitting}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm font-semibold"
               >
-                Save & Next <ChevronRight className="w-4 h-4" />
+                <Send className="w-4 h-4" /> {submitting ? "Evaluating..." : "Submit & Evaluate"}
               </button>
-            ) : (
-              <button
-                onClick={handleFinish}
-                disabled={submitting}
-                className="inline-flex items-center gap-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
-              >
-                Finish & View Report <ChevronRight className="w-4 h-4" />
-              </button>
-            )}
+              {currentIdx < questions.length - 1 ? (
+                <button
+                  onClick={handleNext}
+                  disabled={submitting}
+                  className="inline-flex items-center gap-1 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-sm font-semibold"
+                >
+                  Save &amp; Next <ChevronRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  onClick={handleFinish}
+                  disabled={submitting}
+                  className="inline-flex items-center gap-1 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+                >
+                  Finish &amp; View Report <ChevronRight className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
 
       {speechMetrics && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 grid grid-cols-3 gap-4 text-center">
-          <div>
-            <div className="text-xs text-slate-500">Speaking Pace</div>
-            <div className="text-lg font-bold">{speechMetrics.wpm} WPM</div>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
+            <div>
+              <div className="text-xs text-slate-500">Speaking Pace</div>
+              <div className="text-lg font-bold">{speechMetrics.wpm} WPM</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">Filler Words</div>
+              <div className="text-lg font-bold">{speechMetrics.total_fillers}</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">Clarity</div>
+              <div className="text-lg font-bold">{speechMetrics.clarity_score}/10</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">Tone</div>
+              <div className="text-sm font-bold">{speechMetrics.tone_assessment || "Clear"}</div>
+            </div>
           </div>
-          <div>
-            <div className="text-xs text-slate-500">Filler Words</div>
-            <div className="text-lg font-bold">{speechMetrics.total_fillers}</div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500">Clarity</div>
-            <div className="text-lg font-bold">{speechMetrics.clarity_score}/10</div>
-          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-300">{speechMetrics.pacing_feedback}</p>
+          {speechMetrics.delivery_tips?.length > 0 && (
+            <ul className="list-disc pl-4 text-xs text-slate-600 dark:text-slate-300 space-y-1">
+              {speechMetrics.delivery_tips.map((tip, i) => (
+                <li key={i}>{tip}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
       {evaluation && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-brand-200 dark:border-brand-900 space-y-2">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-brand-200 dark:border-brand-900 space-y-3">
           <div className="flex justify-between font-bold">
-            <span>AI Answer Score</span>
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-brand-500" /> AI Answer Score
+            </span>
             <span className="text-brand-600">{evaluation.score}/10</span>
           </div>
           <p className="text-sm text-slate-600 dark:text-slate-300">{evaluation.improvement_tip}</p>
+          {evaluation.strengths?.length > 0 && (
+            <p className="text-xs text-emerald-700 dark:text-emerald-400">
+              <strong>Strengths:</strong> {evaluation.strengths.join("; ")}
+            </p>
+          )}
+          {evaluation.ideal_answer && (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              <strong>Ideal Framing:</strong> {evaluation.ideal_answer}
+            </p>
+          )}
         </div>
       )}
     </div>

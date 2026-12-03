@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, JSON, Float
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, JSON, Float, Boolean
 from sqlalchemy.orm import relationship
 from app.database import Base
 
@@ -7,9 +7,12 @@ class Quiz(Base):
     __tablename__ = "quizzes"
 
     id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
     title = Column(String(150), nullable=False)
     category = Column(String(100), nullable=False)
     description = Column(Text, default="")
+    difficulty = Column(String(50), default="Mixed")
+    is_ai_generated = Column(Boolean, default=False)
     time_limit_seconds = Column(Integer, default=600)  # 10 minutes
     total_questions = Column(Integer, default=10)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)

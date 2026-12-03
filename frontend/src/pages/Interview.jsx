@@ -10,9 +10,11 @@ import {
   Mic,
   MicOff,
   Lightbulb,
+  MessageSquarePlus,
 } from "lucide-react";
 import api from "../services/api";
 import LoadingSpinner from "../components/LoadingSpinner";
+import { AIReadinessBanner } from "../context/AIStatusContext";
 
 export default function InterviewPage() {
   const { id } = useParams();
@@ -22,6 +24,15 @@ export default function InterviewPage() {
   const [answerText, setAnswerText] = useState("");
   const [evaluation, setEvaluation] = useState(null);
   const [improvedTip, setImprovedTip] = useState(null);
+  const [improving, setImproving] = useState(false);
+
+  // Interactive AI Follow-up state
+  const [followUpQuestion, setFollowUpQuestion] = useState("");
+  const [followUpAnswer, setFollowUpAnswer] = useState("");
+  const [followUpEval, setFollowUpEval] = useState(null);
+  const [loadingFollowUp, setLoadingFollowUp] = useState(false);
+  const [evaluatingFollowUp, setEvaluatingFollowUp] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -61,7 +72,10 @@ export default function InterviewPage() {
       setEvaluation(null);
     }
     setImprovedTip(null);
-  }, [currentIdx, interview]);
+    setFollowUpQuestion("");
+    setFollowUpAnswer("");
+    setFollowUpEval(null);
+  }, [currentIdx, interview?.id]);
 
   const toggleDictation = () => {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -124,18 +138,65 @@ export default function InterviewPage() {
 
   const handleImprove = async () => {
     if (!answerText.trim() || !currentQuestion) return;
+    setError("");
+    setImproving(true);
     try {
       const res = await api.post("/ai/improve-answer", {
         question: currentQuestion.question,
         user_answer: answerText,
+        job_role: interview?.job_role,
+        experience_level: interview?.experience_level,
       });
       setImprovedTip(res.data);
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(err.friendlyMessage || "Failed to generate AI answer rewrite");
+    } finally {
+      setImproving(false);
+    }
+  };
+
+  const handleGenerateFollowUp = async () => {
+    if (!answerText.trim() || !currentQuestion) return;
+    setError("");
+    setLoadingFollowUp(true);
+    setFollowUpEval(null);
+    setFollowUpAnswer("");
+    try {
+      const res = await api.post("/ai/follow-up", {
+        question: currentQuestion.question,
+        user_answer: answerText,
+        job_role: interview?.job_role,
+        experience_level: interview?.experience_level,
+      });
+      setFollowUpQuestion(res.data.follow_up_question);
+    } catch (err) {
+      setError(err.friendlyMessage || "Failed to generate follow-up question");
+    } finally {
+      setLoadingFollowUp(false);
+    }
+  };
+
+  const handleEvaluateFollowUp = async () => {
+    if (!followUpQuestion || !followUpAnswer.trim()) return;
+    setError("");
+    setEvaluatingFollowUp(true);
+    try {
+      const res = await api.post("/ai/evaluate-followup", {
+        question: followUpQuestion,
+        user_answer: followUpAnswer.trim(),
+        job_role: interview?.job_role,
+        experience_level: interview?.experience_level,
+      });
+      setFollowUpEval(res.data);
+    } catch (err) {
+      setError(err.friendlyMessage || "Failed to evaluate follow-up answer");
+    } finally {
+      setEvaluatingFollowUp(false);
     }
   };
 
   const handleComplete = async () => {
+    setError("");
     setFinishing(true);
     try {
       if (answerText.trim() && currentQuestion) {
@@ -177,6 +238,8 @@ export default function InterviewPage() {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
+      <AIReadinessBanner />
+
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
         <div>
@@ -193,10 +256,10 @@ export default function InterviewPage() {
           <button
             onClick={handleComplete}
             disabled={finishing}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold"
           >
             <Flag className="w-4 h-4" />
-            {finishing ? "Generating Report..." : "Finish & Report"}
+            {finishing ? "Generating AI Report..." : "Finish & Report"}
           </button>
         </div>
       </div>
@@ -274,15 +337,26 @@ export default function InterviewPage() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={handleImprove}
-              disabled={!answerText.trim()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
-            >
-              <Lightbulb className="w-4 h-4 text-amber-500" />
-              Coach Rewrite Tip
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleImprove}
+                disabled={improving || !answerText.trim()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Lightbulb className="w-4 h-4 text-amber-500" />
+                {improving ? "Rewriting..." : "AI Rewrite Tip"}
+              </button>
+              <button
+                type="button"
+                onClick={handleGenerateFollowUp}
+                disabled={loadingFollowUp || !answerText.trim()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                <MessageSquarePlus className="w-4 h-4 text-indigo-500" />
+                {loadingFollowUp ? "Thinking..." : "Ask AI Follow-Up"}
+              </button>
+            </div>
 
             <div className="flex items-center gap-2.5">
               <button
@@ -317,11 +391,56 @@ export default function InterviewPage() {
           </div>
 
           {improvedTip && (
-            <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm space-y-1">
-              <p className="font-semibold text-amber-800 dark:text-amber-300">AI Structure Tip</p>
+            <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm space-y-2">
+              <p className="font-semibold text-amber-800 dark:text-amber-300">AI Polished Rewrite</p>
               <p className="whitespace-pre-line text-slate-700 dark:text-slate-300">
                 {improvedTip.improved_answer}
               </p>
+              {improvedTip.tip && (
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                  Coaching Tip: {improvedTip.tip}
+                </p>
+              )}
+            </div>
+          )}
+
+          {followUpQuestion && (
+            <div className="p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 space-y-3">
+              <div>
+                <span className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  AI Interviewer Follow-Up
+                </span>
+                <p className="font-semibold text-sm mt-1 text-slate-900 dark:text-white">
+                  {followUpQuestion}
+                </p>
+              </div>
+              <textarea
+                rows={3}
+                value={followUpAnswer}
+                onChange={(e) => setFollowUpAnswer(e.target.value)}
+                placeholder="Respond to the interviewer's follow-up..."
+                className="w-full p-3 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleEvaluateFollowUp}
+                  disabled={evaluatingFollowUp || !followUpAnswer.trim()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {evaluatingFollowUp ? "Evaluating..." : "Evaluate Follow-Up"}
+                </button>
+              </div>
+              {followUpEval && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-indigo-100 dark:border-indigo-900 text-xs space-y-1.5">
+                  <div className="flex justify-between font-bold text-sm">
+                    <span>Follow-Up Score</span>
+                    <span className="text-indigo-600">{followUpEval.score}/10</span>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300">{followUpEval.improvement_tip}</p>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -369,13 +488,18 @@ export default function InterviewPage() {
             </div>
             <div>
               <p className="font-semibold text-amber-700 dark:text-amber-400 mb-1">
-                Improvements & Missing Points
+                Improvements &amp; Missing Points
               </p>
               <ul className="list-disc pl-4 space-y-1 text-slate-600 dark:text-slate-300">
                 {(evaluation.weaknesses || []).map((w, i) => (
                   <li key={i}>{w}</li>
                 ))}
               </ul>
+              {evaluation.missing_points?.length > 0 && (
+                <p className="text-xs text-slate-500 mt-2">
+                  <strong>Missed:</strong> {evaluation.missing_points.join(", ")}
+                </p>
+              )}
             </div>
           </div>
 

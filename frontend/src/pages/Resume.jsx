@@ -12,12 +12,14 @@ import {
 } from "lucide-react";
 import api from "../services/api";
 import LoadingSpinner from "../components/LoadingSpinner";
+import { AIReadinessBanner } from "../context/AIStatusContext";
 
 export default function ResumePage() {
   const navigate = useNavigate();
   const [resumes, setResumes] = useState([]);
   const [selected, setSelected] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [reanalyzing, setReanalyzing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -70,11 +72,18 @@ export default function ResumePage() {
   };
 
   const handleReanalyze = async (id) => {
+    setError("");
+    setReanalyzing(true);
     try {
       const res = await api.post(`/ai/analyze-resume/${id}`);
       setSelected(res.data);
+      setResumes((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, overall_score: res.data.overall_score } : r))
+      );
     } catch (err) {
       setError(err.friendlyMessage || "Re-analysis failed");
+    } finally {
+      setReanalyzing(false);
     }
   };
 
@@ -99,6 +108,7 @@ export default function ResumePage() {
 
   return (
     <div className="space-y-6">
+      <AIReadinessBanner />
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Resume Analyzer</h1>
@@ -196,10 +206,11 @@ export default function ResumePage() {
                     </div>
                     <button
                       onClick={() => handleReanalyze(selected.id)}
-                      className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      disabled={reanalyzing}
+                      className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
                       title="Re-run AI Analysis"
                     >
-                      <RefreshCw className="w-4 h-4" />
+                      <RefreshCw className={`w-4 h-4 ${reanalyzing ? "animate-spin" : ""}`} />
                     </button>
                     <button
                       onClick={startResumeInterview}
@@ -278,6 +289,46 @@ export default function ResumePage() {
                       <li key={i}>{s}</li>
                     ))}
                   </ul>
+                </div>
+
+                {/* Education, Projects & Recommended Topics */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-2">
+                    <h3 className="text-sm font-semibold">Education</h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      {selected.education || "Not specified"}
+                    </p>
+                    {selected.recommended_topics?.length > 0 && (
+                      <div className="pt-2">
+                        <h4 className="text-xs font-semibold text-slate-500 uppercase mb-1.5">
+                          Recommended Prep Topics
+                        </h4>
+                        <div className="flex flex-wrap gap-1.5">
+                          {selected.recommended_topics.map((t, i) => (
+                            <span
+                              key={i}
+                              className="px-2 py-0.5 rounded-md text-xs bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
+                    <h3 className="text-sm font-semibold mb-2">Key Projects Extracted</h3>
+                    {selected.projects?.length > 0 ? (
+                      <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                        {selected.projects.map((p, i) => (
+                          <li key={i}>{p}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-xs text-slate-400">No project entries detected.</p>
+                    )}
+                  </div>
                 </div>
               </div>
             ) : (

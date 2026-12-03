@@ -33,7 +33,10 @@ services:
           name: intervyou-db
           property: connectionString
       - key: FRONTEND_URL
-        sync: false
+        fromService:
+          type: web
+          name: intervyou-frontend
+          property: host
       - key: CORS_ORIGINS
         sync: false
       - key: FIREBASE_PROJECT_ID
@@ -46,17 +49,26 @@ services:
         value: "false"
       - key: AI_PROVIDER
         value: gemini
+      - key: AI_MODEL
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: OPENAI_API_KEY
         sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
 
   # 2. React + Vite Frontend (Static Site)
-  - type: static
+  - type: web
     name: intervyou-frontend
+    runtime: static
     rootDir: frontend
-    buildCommand: npm ci && npm run build
-    staticPublishPath: ./dist
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
     routes:
       - type: rewrite
         source: /*

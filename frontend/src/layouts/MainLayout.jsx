@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Outlet, NavLink, useNavigate } from "react-router-dom";
+import { Outlet, NavLink, Link, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard,
   MessageSquareCode,
@@ -17,8 +17,10 @@ import {
   Menu,
   X,
   Sparkles,
+  KeyRound,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { useAIStatus } from "../context/AIStatusContext";
 import { useTheme } from "../context/ThemeContext";
 
 const navItems = [
@@ -39,6 +41,7 @@ const bottomItems = [
 
 export default function MainLayout() {
   const { user, logout } = useAuth();
+  const { aiStatus } = useAIStatus() || {};
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -163,6 +166,36 @@ export default function MainLayout() {
           </div>
 
           <div className="flex items-center gap-3">
+            {aiStatus && (
+              <Link
+                to="/settings"
+                title="Configure AI Provider & API Key"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                  aiStatus.mode === "live"
+                    ? "bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                    : aiStatus.mode === "demo"
+                    ? "bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300"
+                    : "bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300"
+                }`}
+              >
+                {aiStatus.mode === "live" ? (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Live AI · {aiStatus.provider_label}</span>
+                  </>
+                ) : aiStatus.mode === "demo" ? (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Demo Mode</span>
+                  </>
+                ) : (
+                  <>
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Add AI Key</span>
+                  </>
+                )}
+              </Link>
+            )}
             <button
               onClick={toggleTheme}
               title="Toggle theme"

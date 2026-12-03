@@ -2,6 +2,7 @@
 import React from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { AIStatusProvider } from "./context/AIStatusContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import MainLayout from "./layouts/MainLayout";
 import LoginPage from "./pages/Login";
@@ -36,8 +37,9 @@ const ProtectedRoute = ({ children }) => {
 export default function App() {
   return (
     <AuthProvider>
-      <ThemeProvider>
-        <BrowserRouter>
+      <AIStatusProvider>
+        <ThemeProvider>
+          <BrowserRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
@@ -65,7 +67,8 @@ export default function App() {
             </Route>
           </Routes>
         </BrowserRouter>
-      </ThemeProvider>
+        </ThemeProvider>
+      </AIStatusProvider>
     </AuthProvider>
   );
 }

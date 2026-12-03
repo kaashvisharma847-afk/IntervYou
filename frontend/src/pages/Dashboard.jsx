@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import api from "../services/api";
 import LoadingSpinner from "../components/LoadingSpinner";
+import { AIReadinessBanner } from "../context/AIStatusContext";
 
 export default function DashboardPage() {
   const [stats, setStats] = useState(null);
@@ -78,6 +79,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      <AIReadinessBanner />
       {/* Hero Quick Actions */}
       <div className="bg-gradient-to-r from-brand-600 via-indigo-600 to-violet-600 rounded-2xl p-6 text-white shadow-lg flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>

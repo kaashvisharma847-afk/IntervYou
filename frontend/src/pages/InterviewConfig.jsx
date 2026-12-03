@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Play, Code2, Users, Layers, FileText, Mic } from "lucide-react";
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
+import { AIReadinessBanner } from "../context/AIStatusContext";
 
 const TYPES = [
   { id: "technical", label: "Technical", desc: "System design, APIs, DSA & architecture", icon: Code2 },
@@ -59,6 +60,7 @@ export default function InterviewConfigPage() {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
+      <AIReadinessBanner />
       <div>
         <h1 className="text-2xl font-bold">Configure Mock Interview</h1>
         <p className="text-sm text-slate-500 dark:text-slate-400">
